@@ -1,0 +1,106 @@
+# Open WebUI v0.10.2 for the LGK workshop. Settings are seeded from env on the first boot of an empty database.
+apiVersion: v1
+kind: Namespace
+metadata: {name: ui}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: openwebui-lgk, namespace: ui}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openwebui, namespace: ui, labels: {app: openwebui}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: openwebui}}
+  template:
+    metadata: {labels: {app: openwebui}}
+    spec:
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: data
+        persistentVolumeClaim: {claimName: openwebui-lgk}
+      initContainers:
+      - name: seed-cache
+        image: ghcr.io/open-webui/open-webui:v0.10.2
+        imagePullPolicy: IfNotPresent
+        command: [sh, -c]
+        args:
+        - |
+          set -e
+          test -d /app/backend/data/cache/embedding/models || { echo "image has no baked cache"; exit 1; }
+          if [ -f /seed/cache/.seeded-v0.10.2 ]; then echo "cache already seeded"; exit 0; fi
+          mkdir -p /seed/cache && cp -a /app/backend/data/cache/. /seed/cache/ && touch /seed/cache/.seeded-v0.10.2
+          echo "seeded:"; du -sh /seed/cache/*
+        volumeMounts:
+        - {name: data, mountPath: /seed}
+      containers:
+      - name: openwebui
+        image: ghcr.io/open-webui/open-webui:v0.10.2
+        imagePullPolicy: IfNotPresent
+        ports:
+        - {name: http, containerPort: 8080}
+        env:
+        - name: WEBUI_SECRET_KEY
+          valueFrom: {secretKeyRef: {name: openwebui-secret, key: WEBUI_SECRET_KEY}}
+        - {name: WEBUI_NAME, value: "AI in a box"}
+        - {name: OFFLINE_MODE, value: "true"}
+        - {name: HF_HUB_OFFLINE, value: "1"}
+        - {name: TRANSFORMERS_OFFLINE, value: "1"}
+        - {name: RAG_EMBEDDING_MODEL_AUTO_UPDATE, value: "false"}
+        - {name: ANONYMIZED_TELEMETRY, value: "false"}
+        - {name: DO_NOT_TRACK, value: "true"}
+        - {name: SCARF_NO_ANALYTICS, value: "true"}
+        - {name: ENABLE_OLLAMA_API, value: "false"}
+        - {name: ENABLE_OPENAI_API, value: "true"}
+        - {name: OPENAI_API_BASE_URLS, value: "http://mistral.llm.svc.cluster.local:8000/v1"}
+        - {name: OPENAI_API_KEYS, value: ""}
+        - {name: DEFAULT_MODELS, value: "mistralai/Mistral-7B-Instruct-v0.3"}
+        - {name: TASK_MODEL, value: "mistralai/Mistral-7B-Instruct-v0.3"}
+        - {name: TASK_MODEL_EXTERNAL, value: "mistralai/Mistral-7B-Instruct-v0.3"}
+        - {name: ENABLE_TITLE_GENERATION, value: "false"}
+        - {name: ENABLE_TAGS_GENERATION, value: "false"}
+        - {name: ENABLE_FOLLOW_UP_GENERATION, value: "false"}
+        - {name: ENABLE_AUTOCOMPLETE_GENERATION, value: "false"}
+        - {name: ENABLE_RETRIEVAL_QUERY_GENERATION, value: "false"}
+        - {name: ENABLE_SEARCH_QUERY_GENERATION, value: "false"}
+        - {name: ENABLE_WEB_SEARCH, value: "false"}
+        - {name: ENABLE_IMAGE_GENERATION, value: "false"}
+        - {name: ENABLE_CODE_INTERPRETER, value: "false"}
+        - {name: ENABLE_CODE_EXECUTION, value: "false"}
+        - {name: ENABLE_EVALUATION_ARENA_MODELS, value: "false"}
+        - {name: ENABLE_COMMUNITY_SHARING, value: "false"}
+        - {name: ENABLE_API_KEYS, value: "true"}
+        - {name: RAG_TOP_K, value: "20"}
+        - {name: DEFAULT_MODEL_PARAMS, value: '{"function_calling":"legacy"}'}
+        - {name: ENABLE_RAG_HYBRID_SEARCH, value: "false"}
+        - {name: RAG_FULL_CONTEXT, value: "false"}
+        - {name: BYPASS_EMBEDDING_AND_RETRIEVAL, value: "false"}
+        - {name: USER_PERMISSIONS_CHAT_CONTROLS, value: "true"}
+        - {name: USER_PERMISSIONS_CHAT_PARAMS, value: "true"}
+        startupProbe:
+          httpGet: {path: /health, port: 8080}
+          periodSeconds: 5
+          failureThreshold: 120
+        readinessProbe:
+          httpGet: {path: /health, port: 8080}
+          periodSeconds: 10
+          failureThreshold: 6
+        resources:
+          requests: {memory: 1Gi}
+          limits: {memory: 6Gi}
+        volumeMounts:
+        - {name: data, mountPath: /app/backend/data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: openwebui, namespace: ui, labels: {app: openwebui}}
+spec:
+  clusterIP: 10.43.180.80
+  selector: {app: openwebui}
+  ports:
+  - {name: http, port: 80, targetPort: 8080}
